@@ -1,0 +1,49 @@
+[build-system]
+requires = ["hatchling==1.27.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "airflow-ingestion-stats"
+version = "0.1.0"
+description = "Standard ingestion statistics for Apache Airflow 3 transfers"
+readme = "README.md"
+license = { text = "Apache-2.0" }
+requires-python = ">=3.11,<3.14"
+dependencies = ["apache-airflow>=3.4,<4"]
+
+[project.optional-dependencies]
+sql = ["apache-airflow-providers-common-sql>=2.4"]
+openlineage = ["apache-airflow-providers-openlineage>=2.21"]
+
+[dependency-groups]
+dev = [
+  "apache-airflow==3.4.0",
+  "apache-airflow-providers-common-sql==2.4.0",
+  "apache-airflow-providers-postgres==7.1.1",
+  "apache-airflow-providers-openlineage==2.21.0",
+  "psycopg[binary]==3.3.6",
+  "psycopg2-binary==2.9.13",
+  "asyncpg",
+  "statsd==4.0.1",
+  "pytest>=8",
+  "ruff>=0.14",
+]
+
+[tool.uv]
+required-version = "==0.12.13"
+environments = ["python_full_version >= '3.12' and python_full_version < '3.13'"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/airflow_ingestion_stats"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["e2e: needs the docker compose stack"]
+addopts = "-ra"
+
+[tool.ruff]
+line-length = 110
+src = ["src", "tests", "dags", "scripts"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]

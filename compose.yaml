@@ -1,0 +1,18 @@
+name: airflow-ingestion-stats
+
+services:
+  postgres:
+    image: postgres:17.6
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?copy .env.example to .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?copy .env.example to .env}
+      POSTGRES_DB: airflow
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-27432}:5432"
+    volumes:
+      - ./scripts/init-databases.sql:/docker-entrypoint-initdb.d/init-databases.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $$POSTGRES_USER -d target"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
