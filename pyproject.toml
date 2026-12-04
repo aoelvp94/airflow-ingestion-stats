@@ -16,6 +16,9 @@ sql = ["apache-airflow-providers-common-sql>=2.4"]
 amazon = ["apache-airflow-providers-amazon>=9.39", "apache-airflow-providers-common-sql>=2.4"]
 openlineage = ["apache-airflow-providers-openlineage>=2.21"]
 
+[project.entry-points."airflow.plugins"]
+ingestion_stats = "airflow_ingestion_stats.plugin:IngestionPlugin"
+
 [dependency-groups]
 dev = [
   "apache-airflow==3.4.0",
