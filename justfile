@@ -56,3 +56,7 @@ seed rows="10000":
 # Start Airflow locally (scheduler, API server, Dag processor)
 airflow: up
     uv run airflow standalone
+
+# Overhead benchmark: stock vs wrapped operators, stats off and on. Quiet the machine first.
+bench *args: up
+    uv run python scripts/bench.py run {{args}}
