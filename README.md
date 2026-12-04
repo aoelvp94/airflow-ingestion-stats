@@ -135,6 +135,11 @@ mode. Task wall time is `end_date - start_date` of the `transfer` task in the Ai
 `ru_maxrss` of that whole process (bytes on macOS), so it includes Airflow startup, not only the transfer.
 The table shows medians of those five runs. Nothing below is estimated.
 
+OpenLineage (written to a local file) and StatsD metrics (sent to a local UDP socket) were on in every mode,
+stock included. The differences are therefore what this package adds to an Airflow that already publishes both,
+not the cost of turning them on. The published runs discarded Airflow's console output. `just bench` now writes
+it to `.airflow/bench_last_run.log`, so that a failed run shows its cause.
+
 HTTP uses one request of 100,000 or 1,000,000 events, not the paginated demo Dag. The objects stored were
 3,288,935 and 33,888,935 bytes. Bytes on the wire (gzip) were 268,710 and 2,649,047. The S3 to Postgres files
 were 4,866,895 and 49,668,896 bytes. The incremental Postgres case copies the last 100,000 or 1,000,000 rows
@@ -199,6 +204,7 @@ uv run python scripts/bench.py report bench/results/2026-12-04-m4.json
 ```
 
 `just bench` starts the local services first. Pause other containers on the machine if you can; this run did.
+
 ## Why a mixin
 
 | Option | For | Against |
@@ -227,3 +233,7 @@ The hook lineage collector looks like the best route for doing this inside Airfl
   `table`. The stats report the table it really writes to.
 - `HttpToS3Operator` makes one request. The example Dag maps it over the pages.
 - Deferrable `GenericTransfer` runs publish nothing. Their rows arrive across several processes.
+
+## License
+
+[Apache License 2.0](LICENSE)
