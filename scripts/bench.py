@@ -25,6 +25,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 import seed  # noqa: E402
 
 RESULTS = ROOT / "bench" / "results"
+RUN_LOG = ROOT / ".airflow" / "bench_last_run.log"
 CASES = {
     "pg_full": {
         "dag": "bench_pg_full",
@@ -116,19 +117,25 @@ def run_once(case: str, mode: str, size: int, source_rows: int, api_port: int, s
     load_before = os.getloadavg()[0]
     started = time.perf_counter()
     airflow = str(Path(sys.executable).parent / "airflow")
-    process = subprocess.Popen(
-        [airflow, "dags", "test", spec["dag"]], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE
-    )
-    _, status, usage = os.wait4(process.pid, 0)
+    with RUN_LOG.open("wb") as log:
+        process = subprocess.Popen(
+            [airflow, "dags", "test", spec["dag"]], env=env, stdout=log, stderr=subprocess.STDOUT
+        )
+        _, status, usage = os.wait4(process.pid, 0)
     process_s = time.perf_counter() - started
-    stderr = process.stderr.read().decode()
     returncode = os.waitstatus_to_exitcode(status)
-    (task,) = sql(
+    tasks = sql(
         "airflow_db",
         "SELECT extract(epoch FROM end_date - start_date)::float8, state FROM task_instance "
         "WHERE dag_id = %s AND task_id = 'transfer' AND start_date >= %s",
         (spec["dag"], before),
     )
+    if returncode or [state for _, state in tasks] != ["success"]:
+        tail = RUN_LOG.read_text(errors="replace")[-6000:]
+        raise RuntimeError(
+            f"{case} {size} {mode} failed: exit code {returncode}, task {tasks}. Full log: {RUN_LOG}\n{tail}"
+        )
+    (task,) = tasks
     stats = read_stats(spec["dag"], before)
     result = {
         "case": case,
@@ -145,9 +152,6 @@ def run_once(case: str, mode: str, size: int, source_rows: int, api_port: int, s
         "lineage_bytes": lineage.stat().st_size if lineage.exists() else 0,
     }
     verify(result, spec, size)
-    if returncode or task[1] != "success":
-        result["stderr_tail"] = stderr[-2000:]
-        raise RuntimeError(f"run failed: {json.dumps(result)}")
     return result
 
 
