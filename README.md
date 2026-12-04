@@ -125,7 +125,7 @@ Measured on 4 December 2026, 12:15:45–12:40:01 IST (Asia/Jerusalem, UTC+2). Ra
 [bench/results/2026-12-04-m4.csv](bench/results/2026-12-04-m4.csv).
 
 The command was `just bench --runs 5 --sizes 100000 1000000 --out 2026-12-04-m4.json`, after `docker pause` on
-the 28 other containers that were running on this machine (Airbyte, lewagon, lakehouse and other stacks). Those
+the 28 unrelated containers that were running on this machine. Those
 containers were unpaused when the run finished. The project's own three compose services stayed up.
 
 Each case compares the stock operator, the wrapper with `collect_stats=False` (off) and the wrapper with stats
