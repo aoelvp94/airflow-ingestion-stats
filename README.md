@@ -3,8 +3,8 @@
 Standard ingestion statistics for Apache Airflow 3 transfers: rows read and committed, bytes, files, duration,
 status and cursor, per stream. Any value a transfer does not know stays empty. Nothing is estimated.
 
-Status: the contract, the three publishers, the transfers below and the "Ingestion" view work. The benchmark is
-not built yet, so the overhead is not measured. See [docs/design.md](docs/design.md) for the design.
+Status: the contract, the three publishers, the transfers below, the "Ingestion" view and the overhead
+benchmark work. See [docs/design.md](docs/design.md) for the design, and "Overhead" below for the measured numbers.
 
 | Transfer | Operator | Rows read | Rows written | Bytes read | Bytes written | Files | Cursor |
 |---|---|---|---|---|---|---|---|
@@ -118,6 +118,87 @@ the contract shows up.
 - It queries Airflow's internal XCom model, because the public list endpoint leaves the values out. That code is
   in one module, [store.py](src/airflow_ingestion_stats/plugin/store.py), and may need changes on an upgrade.
 
+## Overhead
+
+Measured on 4 December 2026, 12:15:45–12:40:01 IST (Asia/Jerusalem, UTC+2). Raw runs:
+[bench/results/2026-12-04-m4.json](bench/results/2026-12-04-m4.json) and
+[bench/results/2026-12-04-m4.csv](bench/results/2026-12-04-m4.csv).
+
+The command was `just bench --runs 5 --sizes 100000 1000000 --out 2026-12-04-m4.json`, after `docker pause` on
+the 28 other containers that were running on this machine (Airbyte, lewagon, lakehouse and other stacks). Those
+containers were unpaused when the run finished. The project's own three compose services stayed up.
+
+Each case compares the stock operator, the wrapper with `collect_stats=False` (off) and the wrapper with stats
+on. HTTP to S3 also has `on_count_rows`, which parses the JSON body to count rows. Every measured run is a
+fresh `airflow dags test` process. One discarded warmup precedes the five measured runs of each case, size and
+mode. Task wall time is `end_date - start_date` of the `transfer` task in the Airflow database. Peak RSS is
+`ru_maxrss` of that whole process (bytes on macOS), so it includes Airflow startup, not only the transfer.
+The table shows medians of those five runs. Nothing below is estimated.
+
+HTTP uses one request of 100,000 or 1,000,000 events, not the paginated demo Dag. The objects stored were
+3,288,935 and 33,888,935 bytes. Bytes on the wire (gzip) were 268,710 and 2,649,047. The S3 to Postgres files
+were 4,866,895 and 49,668,896 bytes. The incremental Postgres case copies the last 100,000 or 1,000,000 rows
+of a 1,000,000-row source table and, when wrapped, reports a cursor on `updated_at`.
+
+| Transfer | Rows | Mode | Runs | Task wall time, median (s) | vs stock | Process wall time, median (s) | Peak RSS, median (MiB) | vs stock |
+|---|---|---|---|---|---|---|---|---|
+| Postgres → Postgres, full | 100000 | stock | 5 | 2.422 | baseline | 6.414 | 326.8 | baseline |
+| Postgres → Postgres, full | 100000 | off | 5 | 2.353 | -0.069 (-2.8%) | 6.565 | 321.5 | -5.297 (-1.6%) |
+| Postgres → Postgres, full | 100000 | on | 5 | 2.437 | +0.015 (+0.6%) | 6.409 | 326.0 | -0.828 (-0.3%) |
+| Postgres → Postgres, full | 1000000 | stock | 5 | 10.345 | baseline | 14.785 | 725.1 | baseline |
+| Postgres → Postgres, full | 1000000 | off | 5 | 10.331 | -0.014 (-0.1%) | 15.020 | 723.8 | -1.219 (-0.2%) |
+| Postgres → Postgres, full | 1000000 | on | 5 | 10.366 | +0.021 (+0.2%) | 14.820 | 726.6 | +1.516 (+0.2%) |
+| Postgres → Postgres, incremental | 100000 | stock | 5 | 2.466 | baseline | 6.356 | 325.5 | baseline |
+| Postgres → Postgres, incremental | 100000 | off | 5 | 2.576 | +0.110 (+4.5%) | 6.465 | 330.1 | +4.594 (+1.4%) |
+| Postgres → Postgres, incremental | 100000 | on | 5 | 2.481 | +0.016 (+0.6%) | 6.515 | 324.7 | -0.828 (-0.3%) |
+| Postgres → Postgres, incremental | 1000000 | stock | 5 | 10.856 | baseline | 14.988 | 723.8 | baseline |
+| Postgres → Postgres, incremental | 1000000 | off | 5 | 10.904 | +0.048 (+0.4%) | 15.367 | 725.4 | +1.609 (+0.2%) |
+| Postgres → Postgres, incremental | 1000000 | on | 5 | 10.809 | -0.047 (-0.4%) | 15.237 | 725.3 | +1.453 (+0.2%) |
+| S3 → Postgres | 100000 | stock | 5 | 2.527 | baseline | 6.566 | 298.7 | baseline |
+| S3 → Postgres | 100000 | off | 5 | 2.503 | -0.023 (-0.9%) | 6.546 | 303.6 | +4.922 (+1.6%) |
+| S3 → Postgres | 100000 | on | 5 | 2.562 | +0.036 (+1.4%) | 6.474 | 297.5 | -1.141 (-0.4%) |
+| S3 → Postgres | 1000000 | stock | 5 | 10.366 | baseline | 14.644 | 300.7 | baseline |
+| S3 → Postgres | 1000000 | off | 5 | 10.012 | -0.354 (-3.4%) | 14.538 | 303.9 | +3.250 (+1.1%) |
+| S3 → Postgres | 1000000 | on | 5 | 10.089 | -0.277 (-2.7%) | 14.496 | 300.6 | -0.062 (-0.0%) |
+| HTTP → S3 | 100000 | stock | 5 | 1.740 | baseline | 5.784 | 308.9 | baseline |
+| HTTP → S3 | 100000 | off | 5 | 1.734 | -0.005 (-0.3%) | 5.859 | 309.8 | +0.938 (+0.3%) |
+| HTTP → S3 | 100000 | on | 5 | 1.716 | -0.023 (-1.3%) | 5.729 | 305.5 | -3.391 (-1.1%) |
+| HTTP → S3 | 100000 | on_count_rows | 5 | 1.657 | -0.082 (-4.7%) | 5.783 | 321.2 | +12.359 (+4.0%) |
+| HTTP → S3 | 1000000 | stock | 5 | 1.939 | baseline | 5.957 | 412.1 | baseline |
+| HTTP → S3 | 1000000 | off | 5 | 1.887 | -0.053 (-2.7%) | 5.868 | 413.5 | +1.484 (+0.4%) |
+| HTTP → S3 | 1000000 | on | 5 | 1.865 | -0.074 (-3.8%) | 5.870 | 414.2 | +2.094 (+0.5%) |
+| HTTP → S3 | 1000000 | on_count_rows | 5 | 2.097 | +0.158 (+8.1%) | 6.078 | 654.7 | +242.609 (+58.9%) |
+
+Enabling stats, without parsing an HTTP body, stayed inside the run-to-run spread of this benchmark. Against the
+stock operator, the median task time moved by at most 0.277 s (S3 → Postgres, 1,000,000 rows, −2.7%), and
+median peak RSS moved by at most 3.391 MiB. Several "on" medians were slightly below stock. The same is true of
+stats off, so the wrapper itself is not a measurable cost here.
+
+The only clear cost is `count_rows` on HTTP → S3 at 1,000,000 events: median task time 2.097 s against 1.939 s
+stock (+0.158 s, +8.1%), and median peak RSS 654.7 MiB against 412.1 MiB (+242.609 MiB, +58.9%). That path
+parses the JSON body. At 100,000 events the task-time median was still inside the spread; peak RSS was 12.359
+MiB above stock (+4.0%).
+
+Machine: Mac16,1, Apple M4, 10 cores, 25,769,803,776 bytes of RAM (24 GiB), macOS 27.2.1. Docker client 28.5.1,
+server 29.9.2, Docker Desktop with 10 CPUs and 14,636,097,536 bytes of memory. Python 3.12.12, Apache Airflow
+3.4.0, providers common-sql 2.4.0, amazon 9.39.0, http 6.3.0, postgres 7.1.1, openlineage 2.21.0, psycopg
+3.3.6, airflow-ingestion-stats 0.1.0. Local services: `postgres:17.6` and `rustfs/rustfs:1.0.7`.
+
+Load averages: 5.14, 9.74, 16.04 after the 240 s pause wait, before `just bench`. At the start of the measured
+runs (after seeding): 5.2890625, 9.689453125, 15.98291015625. During the 130 measured runs, load 1 ranged from
+5.255859375 to 11.908203125, median 7.993408203125. At the end: 11.0693359375, 8.81689453125, 9.767578125.
+
+To run it again:
+
+```bash
+just bench --runs 5 --sizes 100000 1000000 --out 2026-12-04-m4.json
+```
+
+```bash
+uv run python scripts/bench.py report bench/results/2026-12-04-m4.json
+```
+
+`just bench` starts the local services first. Pause other containers on the machine if you can; this run did.
 ## Why a mixin
 
 | Option | For | Against |
