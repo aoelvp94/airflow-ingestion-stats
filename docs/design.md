@@ -128,9 +128,8 @@ nothing rather than a partial count.
   per run, median wall time and peak RSS.
 - Docker Compose uses non-default ports, because 5432, 8080 and 9000 are already taken on this machine.
 
-## 6. Open decision: the object store
+## 6. Object store
 
-The brief asks for MinIO, but `minio/minio` could not be pulled without a login from Docker Hub or Quay when I
-checked on 2026-12-04, so a clean clone would fail. Proposal: `rustfs/rustfs:1.0.7`, which is S3-compatible and
-publicly listed. Alternative: the community MinIO build `pgsty/minio:RELEASE.2026-08-04T00-00-00Z`. The package
-only talks to the S3 API, so the choice affects the compose file and nothing else.
+The brief asked for MinIO, but `minio/minio` could not be pulled without a login from Docker Hub or Quay on
+2026-12-04, so a clean clone would fail. The local stack will use `rustfs/rustfs:1.0.7`, which is S3-compatible.
+The package only talks to the S3 API, so this affects the compose file and nothing else.
