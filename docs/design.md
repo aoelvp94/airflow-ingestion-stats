@@ -67,7 +67,7 @@ opens a recorder, instruments only that operator's own objects, then publishes. 
 Dag authors change one import, for example `GenericTransfer` to `GenericTransferWithStats`. Custom code can use
 the same recorder as a context manager, for XCom and metrics only.
 
-D is the most interesting upstream path, since part of the data is already there. The README will say so.
+D is the most interesting upstream path, since part of the data is already there. The README says so.
 
 ### Where each number comes from
 
@@ -131,5 +131,5 @@ nothing rather than a partial count.
 ## 6. Object store
 
 The brief asked for MinIO, but `minio/minio` could not be pulled without a login from Docker Hub or Quay on
-2026-12-04, so a clean clone would fail. The local stack will use `rustfs/rustfs:1.0.7`, which is S3-compatible.
+2026-12-04, so a clean clone would fail. The local stack uses `rustfs/rustfs:1.0.7`, which is S3-compatible.
 The package only talks to the S3 API, so this affects the compose file and nothing else.
