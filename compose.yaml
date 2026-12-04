@@ -18,3 +18,31 @@ services:
       interval: 2s
       timeout: 10s
       retries: 30
+
+  object-store:
+    image: rustfs/rustfs:1.0.7
+    environment:
+      RUSTFS_ACCESS_KEY: ${S3_ACCESS_KEY:?copy .env.example to .env}
+      RUSTFS_SECRET_KEY: ${S3_SECRET_KEY:?copy .env.example to .env}
+    ports:
+      - "127.0.0.1:${S3_PORT:-27900}:9000"
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://127.0.0.1:9000/health"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  demo-api:
+    image: python:3.12-alpine
+    command: ["python", "/demo_api.py"]
+    environment:
+      PYTHONUNBUFFERED: "1"
+    ports:
+      - "127.0.0.1:${DEMO_API_PORT:-27910}:8000"
+    volumes:
+      - ./scripts/demo_api.py:/demo_api.py:ro
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:8000/events?page=1&page_size=1"]
+      interval: 2s
+      timeout: 3s
+      retries: 30

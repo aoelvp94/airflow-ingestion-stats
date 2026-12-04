@@ -52,6 +52,20 @@ class DagResult:
         return event
 
 
+def statistics(dataset: dict[str, Any], side: str) -> dict[str, int]:
+    facet = dataset.get(f"{side}Facets", {}).get(f"{side}Statistics", {})
+    return {k: v for k, v in facet.items() if not k.startswith("_")}
+
+
+@pytest.fixture
+def orders():
+    import seed
+
+    seed.create_tables()
+    seed.append_orders(2500)
+    seed.export_orders()
+
+
 @pytest.fixture
 def run_dag(tmp_path):
     def _run(dag_id: str, dags_folder: Path = ROOT / "dags") -> DagResult:
@@ -111,11 +125,12 @@ def read_stats(dag_id: str, since: Any) -> dict[str, TransferStats]:
     xcom = get_xcom_model()
     with create_session() as session:
         rows = session.execute(
-            select(xcom.task_id, xcom.value).where(
+            select(xcom.task_id, xcom.map_index, xcom.value).where(
                 xcom.dag_id == dag_id, xcom.key == XCOM_KEY, xcom.timestamp >= since
             )
         )
         result = {}
-        for task_id, value in rows:
-            (result[task_id],) = load_streams(value)
+        for task_id, map_index, value in rows:
+            key = task_id if map_index < 0 else f"{task_id}[{map_index}]"
+            (result[key],) = load_streams(value)
         return result

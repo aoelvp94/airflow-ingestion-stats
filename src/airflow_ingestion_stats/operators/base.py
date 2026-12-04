@@ -24,6 +24,8 @@ class TransferStatsMixin(BaseOperator):
     :param requery_counts: allow extra queries for counts the data path cannot give
     """
 
+    supports_cursor = True
+
     def __init__(
         self,
         *,
@@ -34,6 +36,8 @@ class TransferStatsMixin(BaseOperator):
         **kwargs: Any,
     ) -> None:
         super().__init__(**kwargs)
+        if cursor_field and not self.supports_cursor:
+            raise ValueError(f"{type(self).__name__} cannot read a cursor from its data path")
         self.stream = stream
         self.cursor_field = cursor_field
         self.collect_stats = collect_stats

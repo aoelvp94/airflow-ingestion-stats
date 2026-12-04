@@ -3,21 +3,8 @@ from __future__ import annotations
 from datetime import datetime
 from pathlib import Path
 
-import pytest
-
 import seed
-from conftest import query
-
-
-@pytest.fixture
-def orders():
-    seed.create_tables()
-    seed.append_orders(2500)
-
-
-def statistics(dataset, side):
-    facet = dataset.get(f"{side}Facets", {}).get(f"{side}Statistics", {})
-    return {k: v for k, v in facet.items() if not k.startswith("_")}
+from conftest import query, statistics
 
 
 def test_full_copy_matches_the_target_in_every_channel(orders, run_dag):

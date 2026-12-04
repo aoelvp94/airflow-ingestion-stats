@@ -13,12 +13,15 @@ dependencies = ["apache-airflow>=3.4,<4"]
 
 [project.optional-dependencies]
 sql = ["apache-airflow-providers-common-sql>=2.4"]
+amazon = ["apache-airflow-providers-amazon>=9.39", "apache-airflow-providers-common-sql>=2.4"]
 openlineage = ["apache-airflow-providers-openlineage>=2.21"]
 
 [dependency-groups]
 dev = [
   "apache-airflow==3.4.0",
+  "apache-airflow-providers-amazon==9.39.0",
   "apache-airflow-providers-common-sql==2.4.0",
+  "apache-airflow-providers-http==6.3.0",
   "apache-airflow-providers-postgres==7.1.1",
   "apache-airflow-providers-openlineage==2.21.0",
   "psycopg[binary]==3.3.6",

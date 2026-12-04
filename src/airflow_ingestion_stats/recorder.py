@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import logging
 import time
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from datetime import UTC, date, datetime
 from typing import Any
@@ -29,6 +29,7 @@ class StreamRecorder:
         self._counts: dict[str, int] = {}
         self._unknown: set[str] = set()
         self._cursor: Any = None
+        self._on_finish: list[Callable[[], None]] = []
 
     def add(self, field: str, amount: int) -> None:
         if field not in COUNT_FIELDS:
@@ -47,11 +48,17 @@ class StreamRecorder:
         self._unknown.discard(field)
         self.requeried_fields.add(field)
 
+    def on_finish(self, callback: Callable[[], None]) -> None:
+        """Run ``callback`` just before the stats are built, to add a count kept elsewhere."""
+        self._on_finish.append(callback)
+
     def observe_cursor(self, value: Any) -> None:
         if value is not None and (self._cursor is None or value > self._cursor):
             self._cursor = value
 
     def finish(self, *, status: str, started_at: datetime, duration_s: float) -> TransferStats:
+        for callback in self._on_finish:
+            callback()
         cursor = self._cursor if status == "success" else None
         if isinstance(cursor, date):
             cursor = cursor.isoformat()

@@ -13,6 +13,10 @@ export AIRFLOW_CONN_SOURCE_PG := "postgresql://" + pg + "/source"
 export AIRFLOW_CONN_TARGET_PG := "postgresql://" + pg + "/target"
 export AIRFLOW_CONN_AIRFLOW_DB := "postgresql://" + pg + "/airflow"
 
+export S3_ENDPOINT_URL := "http://127.0.0.1:" + env("S3_PORT", "27900")
+export AIRFLOW_CONN_LOCAL_S3 := '{"conn_type": "aws", "login": "' + env("S3_ACCESS_KEY", "") + '", "password": "' + env("S3_SECRET_KEY", "") + '", "extra": {"endpoint_url": "' + S3_ENDPOINT_URL + '", "region_name": "us-east-1"}}'
+export AIRFLOW_CONN_DEMO_API := "http://127.0.0.1:" + env("DEMO_API_PORT", "27910")
+
 # Forked task processes crash on macOS without these.
 export no_proxy := "*"
 export OBJC_DISABLE_INITIALIZE_FORK_SAFETY := "YES"
