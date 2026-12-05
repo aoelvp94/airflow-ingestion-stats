@@ -4,7 +4,8 @@ Standard ingestion statistics for Apache Airflow 3 transfers: rows read and comm
 status and cursor, per stream. Any value a transfer does not know stays empty. Nothing is estimated.
 
 Status: the contract, the three publishers, the transfers below, the "Ingestion" view and the overhead
-benchmark work. See [docs/design.md](docs/design.md) for the design, and "Overhead" below for the measured numbers.
+benchmark work. See [docs/design.md](docs/design.md) for the design, "Overhead" below for the measured numbers, and
+[Walkthrough](#walkthrough) for screenshots.
 
 | Transfer | Operator | Rows read | Rows written | Bytes read | Bytes written | Files | Cursor |
 |---|---|---|---|---|---|---|---|
@@ -117,6 +118,39 @@ the contract shows up.
 - It cannot show stats stored by a custom XCom backend that keeps only a reference in the database.
 - It queries Airflow's internal XCom model, because the public list endpoint leaves the values out. That code is
   in one module, [store.py](src/airflow_ingestion_stats/plugin/store.py), and may need changes on an upgrade.
+
+### Walkthrough
+
+Captured on Airflow 3.4.0 after five rounds of `just seed` and the four demo Dags. The object store was stopped
+during the fourth `http_to_s3` run, to show a failure.
+
+**1. Open the view.** It is under Browse, Ingestion.
+
+![The Browse menu with the Ingestion entry](docs/screenshots/01-menu.png)
+
+**2. Every stream at a glance.** One card per Dag, task and stream, newest run first. The trend shows rows out
+per run. `events` comes from a mapped task, so each run adds up its 3 pages.
+
+![All streams](docs/screenshots/02-overview.png)
+
+**3. One Dag.** Each Dag page gets an Ingestion tab with only its own streams. The incremental Dag reports the
+cursor it reached in each run, which it saves for the next one.
+
+![The Ingestion tab of the incremental Dag](docs/screenshots/03-dag-tab.png)
+
+**4. A failed run.** The red cross in the trend marks it, and hovering a bar shows the run. With the object store
+down, 2,350 rows were read and 6.5 KiB downloaded, but nothing was stored. "Rows out" stays empty rather than
+showing a guess.
+
+![A failed HTTP to S3 run](docs/screenshots/04-failed-run.png)
+
+**5. The raw contract.** The view only reads this XCom, `transfer_stats`, which any task can publish.
+
+![The transfer_stats XCom of a task](docs/screenshots/05-xcom.png)
+
+**6. Dark theme.** The view follows Airflow's theme.
+
+![The Ingestion tab in dark theme](docs/screenshots/06-dark.png)
 
 ## Overhead
 
