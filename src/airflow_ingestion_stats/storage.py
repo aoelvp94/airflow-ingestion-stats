@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import os
+import threading
 from collections.abc import Callable, Iterable, Iterator
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
@@ -33,13 +34,30 @@ def uri_datasets(uri: str | None) -> list[Any]:
 def count_parsed_file(
     parser: Callable[[str], Iterable[Any]], recorder: StreamRecorder
 ) -> Callable[[str], Iterator[Any]]:
-    """Wrap a file parser so the file's size and the rows it yields are counted."""
+    """Wrap a file parser so the file's size and the rows it yields are counted.
+
+    The row total is kept beside the recorder and flushed on a progress snapshot and at the
+    end. The parse loop itself does not call ``add`` once per row.
+    """
 
     def counted(path: str) -> Iterator[Any]:
         recorder.add("files_read", 1)
         recorder.add("bytes_read", os.path.getsize(path))
         rows_read = 0
-        recorder.on_finish(lambda: recorder.add("rows_read", rows_read))
+        reported = 0
+        flush_lock = threading.Lock()
+
+        def flush() -> None:
+            nonlocal reported
+            with flush_lock:
+                current = rows_read
+                delta = current - reported
+                if delta:
+                    recorder.add("rows_read", delta)
+                    reported = current
+
+        recorder.on_snapshot(flush)
+        recorder.on_finish(flush)
 
         def rows() -> Iterator[Any]:
             nonlocal rows_read

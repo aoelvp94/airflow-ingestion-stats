@@ -79,6 +79,7 @@ GenericTransferWithStats(
 | `cursor_field` | `GenericTransferWithStats` only. Reports the highest value of this source column, on success only. Saving it is up to the Dag: see [dags/postgres_to_postgres.py](dags/postgres_to_postgres.py) |
 | `collect_stats=False` | Runs the stock operator untouched |
 | `requery_counts=True` | Allows extra `count(*)` queries when the driver gives no exact count. The field is then listed in `requeried_fields` |
+| `progress_interval` | Seconds between progress snapshots. Unset follows `AIRFLOW_INGESTION_STATS_PROGRESS_INTERVAL`. `0` turns them off. Use `30` when you want them |
 
 `S3ToSqlWithStats` ([example](dags/s3_to_postgres.py)) and `HttpToS3WithStats` ([example](dags/http_to_s3.py))
 work the same way. `HttpToS3WithStats` adds one argument, `count_rows`: a function that takes the response and
@@ -90,7 +91,7 @@ Custom code can publish the same stats to XCom and metrics:
 from airflow_ingestion_stats.recorder import StreamRecorder, record_transfer
 
 recorder = StreamRecorder("orders")
-with record_transfer(context, recorder):
+with record_transfer(context, recorder, progress_interval=30):
     for batch in batches:
         load(batch)
         recorder.add("rows_written", batch.num_rows)
@@ -104,6 +105,77 @@ with record_transfer(context, recorder):
   Plain StatsD drops tags. Use InfluxDB-style tags, Datadog or OpenTelemetry to split by stream.
 - **OpenLineage**: `inputStatistics` and `outputStatistics` facets on the task event. When a query reads several
   tables, the input count is left out, because it belongs to none of them.
+
+## Progress
+
+A long transfer can log a snapshot of the same record while it is still running. The snapshot uses
+`status: "running"`, the counts measured so far, `started_at` and `duration_s` as elapsed time. The final
+record is unchanged: one XCom push, `success` or `failed`, same metrics as before.
+
+The snapshot is taken on a timer. Rows and bytes are fields of that snapshot, not the trigger. Row size
+varies, and a route often does not know the byte count until a call returns, so an interval in rows or
+bytes would not mean the same thing on every transfer. The recommended interval is 30 seconds.
+
+`record_transfer` owns the timer. Routes only feed counters, the same way they already do. The clock is
+not read on every row: updates stay a single addition, and a snapshot is still taken while a hook call is
+blocked in a read or an insert. The S3 parser keeps its row count beside the recorder and flushes it when
+a snapshot is taken, so a file is not counted once per row. `rows_written` is still only rows whose
+transaction has committed, so a snapshot can show more rows read than rows written. The cursor is still
+set only on success.
+
+Progress is off unless an interval is set. A transfer that finishes before the first tick logs nothing,
+and existing tasks keep today's logs and metrics.
+
+| Knob | Effect |
+|---|---|
+| `progress_interval=30` on an operator or on `record_transfer` | Snapshot every 30 seconds. This wins over the environment variable |
+| `progress_interval=0` | No snapshots, even when the variable is set |
+| `AIRFLOW_INGESTION_STATS_PROGRESS_INTERVAL` | Used when the argument is left unset. Unset or `0` means off |
+
+Snapshots go to two places:
+
+- **Task log**, one JSON object per stream, the same fields as the record.
+- **Gauges** `transfer.progress.rows_*`, `transfer.progress.bytes_*`, `transfer.progress.files_*` and
+  `transfer.progress.duration_s` (seconds). Tags match the final metrics, with `status=running`. These are
+  not counters, so they are not added to `transfer.rows_*`.
+
+They are not written to the `transfer_stats` XCom. That key stays the finished record. A snapshot pushed
+there would replace what the Ingestion view reads, and a task that stopped between snapshots could leave
+`status: running` as its result. The view is unchanged: a run that is still going shows the parts that
+have finished.
+
+OpenLineage does not get snapshots. Its statistics facets are sent on the complete or fail event and are
+the final counts. A partial `rowCount` on that event would be indistinguishable from the finished one.
+
+HTTP to S3 counts the response once the body has been read, and the object once it has been stored. A
+snapshot during the download can still have empty byte counts, because that route does not measure them
+earlier.
+
+This line was logged while the Postgres to Postgres end-to-end Dag copied 40 rows, with each insert delayed so
+the copy outlasted a 0.4 second interval. `rows_written` is 0 because that batch had not committed yet:
+
+```
+transfer progress {"stream": "orders", "source_uri": "postgres://127.0.0.1:27432/source", "destination_uri": "postgres://127.0.0.1:27432/target/public.orders", "rows_read": 40, "rows_written": 0, "started_at": "2026-12-16T14:19:28.450516+00:00", "duration_s": 1.2020240929999773, "status": "running"}
+```
+
+The task log then prints the finished record on one line that starts with `transfer stats`. That payload is
+the one pushed to XCom. Snapshots stay out of XCom.
+
+The shots below are from Airflow 3.4.0 running locally. Dag `postgres_to_postgres`, task `copy_orders`,
+copied 600 orders, 150 rows per page, committing every 50. Each insert was delayed, and
+`AIRFLOW_INGESTION_STATS_PROGRESS_INTERVAL` was 1 second, so several batches committed while snapshots
+fired. The log shows both counts moving (150 read and 50 written, then 300 and 150, then 600 and 550)
+and then the finished record (`status` success, 600 read and 600 written):
+
+![The task log: transfer progress lines, then the finished record](docs/screenshots/07-progress-log.png)
+
+The gauges `transfer.progress.*` are not in a screenshot. This stack leaves `statsd_on` and `otel_on` off,
+and `compose.yaml` has no StatsD, Prometheus, or Grafana service, so there is no metrics view to open.
+
+The Ingestion tab for that Dag still has one finished record for the run: 600 rows in and 600 out.
+The snapshots were not stored beside it.
+
+![The Ingestion tab with one success record](docs/screenshots/08-ingestion-one-record.png)
 
 ## The Ingestion view
 
@@ -238,6 +310,108 @@ uv run python scripts/bench.py report bench/results/2026-12-04-m4.json
 ```
 
 `just bench` starts the local services first. Pause other containers on the machine if you can; this run did.
+
+### Progress on and off
+
+Measured on 16 December 2026 on one Linux VM. Two runs, five measured runs per cell after one discarded
+warmup, same harness as above. `on` is stats on and progress off. `on_progress` is stats on and progress on.
+OpenLineage and StatsD were on in both. These tables do not compare against the stock operator. Nothing below
+is estimated, and the numbers are this machine only.
+
+Peak RSS is `ru_maxrss` stored as bytes. On Linux that value is KiB, so the benchmark multiplies it by 1024
+before the table divides by 2^20. The 4 December table was already in bytes (macOS).
+
+**Interval 30 seconds** (the recommended interval). Raw runs:
+[bench/results/2026-12-16-progress-30s.json](bench/results/2026-12-16-progress-30s.json) and
+[bench/results/2026-12-16-progress-30s.csv](bench/results/2026-12-16-progress-30s.csv).
+
+```bash
+just bench --runs 5 --sizes 100000 1000000 --modes on on_progress --out 2026-12-16-progress-30s.json
+```
+
+```bash
+uv run python scripts/bench.py report bench/results/2026-12-16-progress-30s.json --baseline on
+```
+
+The command recorded in the file is `scripts/bench.py run --runs 5 --sizes 100000 1000000 --modes on on_progress --out 2026-12-16-progress-30s.json`.
+Measured runs started at 2026-12-16T14:20:59.750796+00:00 and ended at 2026-12-16T14:44:18.795253+00:00.
+Task wall time in the 80 measured runs ranged from 3.483994 s to 19.612183 s, all below 30 s, so the
+reporter's first snapshot did not fire. The difference is the cost of arming it.
+
+| Transfer | Rows | Mode | Runs | Task wall time, median (s) | vs on | Process wall time, median (s) | Peak RSS, median (MiB) | vs on |
+|---|---|---|---|---|---|---|---|---|
+| Postgres → Postgres, full | 100000 | on | 5 | 4.972 | baseline | 9.491 | 326.4 | baseline |
+| Postgres → Postgres, full | 100000 | on_progress | 5 | 5.074 | +0.102 (+2.1%) | 9.647 | 326.4 | +0.055 (+0.0%) |
+| Postgres → Postgres, full | 1000000 | on | 5 | 18.826 | baseline | 23.538 | 733.8 | baseline |
+| Postgres → Postgres, full | 1000000 | on_progress | 5 | 18.534 | -0.292 (-1.5%) | 23.197 | 733.8 | +0.008 (+0.0%) |
+| Postgres → Postgres, incremental | 100000 | on | 5 | 5.180 | baseline | 9.855 | 326.4 | baseline |
+| Postgres → Postgres, incremental | 100000 | on_progress | 5 | 5.131 | -0.048 (-0.9%) | 10.091 | 326.5 | +0.121 (+0.0%) |
+| Postgres → Postgres, incremental | 1000000 | on | 5 | 18.828 | baseline | 23.469 | 733.7 | baseline |
+| Postgres → Postgres, incremental | 1000000 | on_progress | 5 | 19.113 | +0.285 (+1.5%) | 24.072 | 733.7 | +0.020 (+0.0%) |
+| S3 → Postgres | 100000 | on | 5 | 5.549 | baseline | 10.729 | 297.0 | baseline |
+| S3 → Postgres | 100000 | on_progress | 5 | 5.461 | -0.088 (-1.6%) | 10.527 | 297.2 | +0.129 (+0.0%) |
+| S3 → Postgres | 1000000 | on | 5 | 17.394 | baseline | 22.004 | 328.8 | baseline |
+| S3 → Postgres | 1000000 | on_progress | 5 | 16.777 | -0.618 (-3.6%) | 21.446 | 329.8 | +0.988 (+0.3%) |
+| HTTP → S3 | 100000 | on | 5 | 3.584 | baseline | 8.395 | 301.6 | baseline |
+| HTTP → S3 | 100000 | on_progress | 5 | 3.629 | +0.046 (+1.3%) | 8.511 | 301.7 | +0.074 (+0.0%) |
+| HTTP → S3 | 1000000 | on | 5 | 3.865 | baseline | 8.494 | 369.7 | baseline |
+| HTTP → S3 | 1000000 | on_progress | 5 | 3.827 | -0.038 (-1.0%) | 8.339 | 369.7 | -0.020 (-0.0%) |
+
+Against progress off, the median task time moved by at most 0.618 s (S3 → Postgres, 1,000,000 rows, −3.6%,
+and that median was lower with progress armed). The largest increase was 0.285 s (Postgres → Postgres,
+incremental, 1,000,000 rows, +1.5%). Median peak RSS moved by at most 0.988 MiB (S3 → Postgres, 1,000,000
+rows, +0.3%). Several `on_progress` medians were below `on`.
+
+**Interval 1 second**, so a snapshot can be taken during these transfers. Raw runs:
+[bench/results/2026-12-16-progress-1s.json](bench/results/2026-12-16-progress-1s.json) and
+[bench/results/2026-12-16-progress-1s.csv](bench/results/2026-12-16-progress-1s.csv).
+
+```bash
+BENCH_PROGRESS_INTERVAL=1 just bench --runs 5 --sizes 100000 1000000 --modes on on_progress --out 2026-12-16-progress-1s.json
+```
+
+Measured runs started at 2026-12-16T14:44:26.152866+00:00 and ended at 2026-12-16T15:08:47.368726+00:00.
+Task wall time in the 80 measured runs ranged from 3.715852 s to 20.247193 s. This line was taken from the
+log of a Postgres → Postgres full copy of 100,000 rows while that run was still going:
+
+```
+transfer progress {"stream": "public.orders", "source_uri": "postgres://127.0.0.1:27432/source", "destination_uri": "postgres://127.0.0.1:27432/target/public.orders", "rows_read": 100000, "rows_written": 61000, "started_at": "2026-12-16T14:46:21.414400+00:00", "duration_s": 1.0002626860000419, "status": "running"}
+```
+
+| Transfer | Rows | Mode | Runs | Task wall time, median (s) | vs on | Process wall time, median (s) | Peak RSS, median (MiB) | vs on |
+|---|---|---|---|---|---|---|---|---|
+| Postgres → Postgres, full | 100000 | on | 5 | 5.062 | baseline | 9.739 | 326.4 | baseline |
+| Postgres → Postgres, full | 100000 | on_progress | 5 | 5.038 | -0.024 (-0.5%) | 9.554 | 326.4 | +0.078 (+0.0%) |
+| Postgres → Postgres, full | 1000000 | on | 5 | 18.894 | baseline | 23.667 | 733.8 | baseline |
+| Postgres → Postgres, full | 1000000 | on_progress | 5 | 18.709 | -0.185 (-1.0%) | 23.369 | 733.8 | -0.059 (-0.0%) |
+| Postgres → Postgres, incremental | 100000 | on | 5 | 4.984 | baseline | 9.289 | 326.3 | baseline |
+| Postgres → Postgres, incremental | 100000 | on_progress | 5 | 5.064 | +0.080 (+1.6%) | 9.606 | 326.5 | +0.199 (+0.1%) |
+| Postgres → Postgres, incremental | 1000000 | on | 5 | 18.589 | baseline | 23.006 | 733.8 | baseline |
+| Postgres → Postgres, incremental | 1000000 | on_progress | 5 | 18.848 | +0.260 (+1.4%) | 23.304 | 733.8 | +0.020 (+0.0%) |
+| S3 → Postgres | 100000 | on | 5 | 5.346 | baseline | 9.923 | 297.1 | baseline |
+| S3 → Postgres | 100000 | on_progress | 5 | 5.476 | +0.130 (+2.4%) | 10.348 | 297.1 | +0.027 (+0.0%) |
+| S3 → Postgres | 1000000 | on | 5 | 17.255 | baseline | 22.516 | 330.0 | baseline |
+| S3 → Postgres | 1000000 | on_progress | 5 | 17.753 | +0.499 (+2.9%) | 22.758 | 327.6 | -2.465 (-0.7%) |
+| HTTP → S3 | 100000 | on | 5 | 3.995 | baseline | 9.192 | 301.6 | baseline |
+| HTTP → S3 | 100000 | on_progress | 5 | 3.762 | -0.232 (-5.8%) | 8.960 | 301.7 | +0.109 (+0.0%) |
+| HTTP → S3 | 1000000 | on | 5 | 3.880 | baseline | 8.382 | 369.8 | baseline |
+| HTTP → S3 | 1000000 | on_progress | 5 | 3.860 | -0.020 (-0.5%) | 8.336 | 369.8 | +0.008 (+0.0%) |
+
+Against progress off, the median task time moved by at most 0.499 s (S3 → Postgres, 1,000,000 rows, +2.9%).
+The largest drop was 0.232 s (HTTP → S3, 100,000 rows, −5.8%). Median peak RSS moved by at most 2.465 MiB
+(S3 → Postgres, 1,000,000 rows, −0.7%). The largest RSS increase was 0.199 MiB.
+
+Machine, both runs: hostname `cursor`, `Intel(R) Xeon(R) Processor` as reported by `/proc/cpuinfo`, 4 cores,
+16,780,607,488 bytes of RAM, Linux 6.12.115+, glibc 2.39. Docker client and server 29.1.3, `ncpu=4`,
+`mem=16780607488`. Python 3.12.3, Apache Airflow 3.4.0, providers common-sql 2.4.0, amazon 9.39.0, http 6.3.0,
+postgres 7.1.1, openlineage 2.21.0, psycopg 3.3.6, airflow-ingestion-stats 0.1.0. Local services:
+`postgres:17.6` and `rustfs/rustfs:1.0.7`. Three containers were running, the project's own.
+
+Load average at the start of the 30 s measured runs: 0.69140625, 0.4501953125, 0.1943359375. During those
+80 runs, load 1 ranged from 0.95556640625 to 2.4609375, median 1.748291015625. At the end: 1.2333984375,
+1.60791015625, 1.42333984375. At the start of the 1 s measured runs: 2.078125, 1.7705078125, 1.47802734375.
+During those 80 runs, load 1 ranged from 1.07763671875 to 2.6259765625, median 1.72021484375. At the end:
+1.07763671875, 1.533203125, 1.67626953125.
 
 ## Why a mixin
 

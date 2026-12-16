@@ -22,6 +22,9 @@ class TransferStatsMixin(BaseOperator):
     :param cursor_field: source column whose highest value is reported as the cursor
     :param collect_stats: set to False to run the operator untouched
     :param requery_counts: allow extra queries for counts the data path cannot give
+    :param progress_interval: seconds between progress snapshots while the transfer runs.
+        ``None`` follows ``AIRFLOW_INGESTION_STATS_PROGRESS_INTERVAL`` (off when unset).
+        ``0`` turns snapshots off. ``30`` is the interval to use when you want them.
     """
 
     supports_cursor = True
@@ -33,6 +36,7 @@ class TransferStatsMixin(BaseOperator):
         cursor_field: str | None = None,
         collect_stats: bool = True,
         requery_counts: bool = False,
+        progress_interval: float | None = None,
         **kwargs: Any,
     ) -> None:
         super().__init__(**kwargs)
@@ -42,6 +46,7 @@ class TransferStatsMixin(BaseOperator):
         self.cursor_field = cursor_field
         self.collect_stats = collect_stats
         self.requery_counts = requery_counts
+        self.progress_interval = progress_interval
         self.transfer_stats: TransferStats | None = None
 
     def execute(self, context: Any) -> Any:
@@ -49,7 +54,7 @@ class TransferStatsMixin(BaseOperator):
             return super().execute(context)
         recorder = StreamRecorder(self.stream or self.default_stream(), cursor_field=self.cursor_field)
         try:
-            with record_transfer(context, recorder):
+            with record_transfer(context, recorder, progress_interval=self.progress_interval):
                 try:
                     self.instrument(recorder)
                 except Exception:

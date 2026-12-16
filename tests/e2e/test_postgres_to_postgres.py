@@ -1,10 +1,16 @@
 from __future__ import annotations
 
+import json
 from datetime import datetime
 from pathlib import Path
 
 import seed
 from conftest import query, statistics
+
+
+def _progress_snapshot(line: str) -> dict:
+    text = line.split("transfer progress ", 1)[1]
+    return json.JSONDecoder().raw_decode(text[text.find("{") :])[0]
 
 
 def test_full_copy_matches_the_target_in_every_channel(orders, run_dag):
@@ -30,6 +36,61 @@ def test_full_copy_matches_the_target_in_every_channel(orders, run_dag):
     (source,), (target,) = event["inputs"], event["outputs"]
     assert (source["name"], statistics(source, "input")) == ("source.public.orders", {"rowCount": actual})
     assert (target["name"], statistics(target, "output")) == ("target.public.orders", {"rowCount": actual})
+
+
+def test_a_slow_copy_logs_progress_and_keeps_the_final_record(orders, run_dag):
+    query("source_pg", "DELETE FROM orders WHERE id > 40")
+    query(
+        "target_pg",
+        """
+        CREATE OR REPLACE FUNCTION ingestion_stats_sleep() RETURNS trigger
+        LANGUAGE plpgsql AS $$
+        BEGIN
+            PERFORM pg_sleep(0.08);
+            RETURN NEW;
+        END;
+        $$
+        """,
+    )
+    query("target_pg", "DROP TRIGGER IF EXISTS ingestion_stats_sleep ON orders")
+    query(
+        "target_pg",
+        """
+        CREATE TRIGGER ingestion_stats_sleep
+        BEFORE INSERT ON orders
+        FOR EACH ROW EXECUTE FUNCTION ingestion_stats_sleep()
+        """,
+    )
+    try:
+        result = run_dag(
+            "postgres_to_postgres",
+            env={"AIRFLOW_INGESTION_STATS_PROGRESS_INTERVAL": "0.4"},
+        )
+    finally:
+        query("target_pg", "DROP TRIGGER IF EXISTS ingestion_stats_sleep ON orders")
+        query("target_pg", "DROP FUNCTION IF EXISTS ingestion_stats_sleep()")
+
+    stats = result.stats["copy_orders"]
+    actual = query("target_pg", "SELECT count(*) FROM orders")
+    assert result.returncode == 0
+    assert actual == query("source_pg", "SELECT count(*) FROM orders") == 40
+    assert (stats.rows_read, stats.rows_written, stats.status) == (actual, actual, "success")
+    assert stats.cursor_value is None
+
+    lines = [line for line in result.log.splitlines() if "transfer progress " in line]
+    assert len(lines) >= 2
+    snapshots = [_progress_snapshot(line) for line in lines]
+    assert all(item["status"] == "running" and item["stream"] == "orders" for item in snapshots)
+    assert all("cursor_value" not in item and "ended_at" not in item for item in snapshots)
+    assert any(item["rows_read"] == actual for item in snapshots)
+    assert all(item["duration_s"] < stats.duration_s for item in snapshots)
+
+    assert any("transfer.progress.rows_read" in metric and "|g" in metric for metric in result.metrics)
+    assert any(metric.startswith("airflow.transfer.rows_read,") for metric in result.metrics)
+    assert not any("transfer.progress" in metric and metric.endswith("|c") for metric in result.metrics)
+
+    event = result.event("copy_orders", "COMPLETE")
+    assert statistics(event["outputs"][0], "output") == {"rowCount": actual}
 
 
 def test_incremental_reports_the_cursor_and_only_the_new_rows(orders, run_dag):
