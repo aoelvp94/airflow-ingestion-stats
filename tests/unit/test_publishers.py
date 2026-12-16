@@ -7,7 +7,7 @@ from openlineage.client.event_v2 import Dataset
 from openlineage.client.serde import Serde
 
 from airflow_ingestion_stats.contract import XCOM_KEY, TransferStats
-from airflow_ingestion_stats.publishers.metrics import publish_metrics
+from airflow_ingestion_stats.publishers.metrics import publish_metrics, publish_progress
 from airflow_ingestion_stats.publishers.openlineage import build_lineage
 from airflow_ingestion_stats.publishers.xcom import publish_xcom
 
@@ -42,6 +42,20 @@ def backend():
     airflow_stats.initialize(factory=lambda: backend, export_legacy_names=False)
     yield backend
     airflow_stats.initialize(factory=Mock, export_legacy_names=False)
+
+
+def test_progress_gauges_are_separate_from_the_final_counters(backend):
+    running = TransferStats(stream="orders", rows_read=5, bytes_read=80, duration_s=2.5, status="running")
+    publish_progress([running], dag_id="d", task_id="t")
+    tags = {"dag_id": "d", "task_id": "t", "stream": "orders", "status": "running"}
+    assert {c.args[0]: c.args[1] for c in backend.gauge.call_args_list} == {
+        "transfer.progress.rows_read": 5,
+        "transfer.progress.bytes_read": 80,
+        "transfer.progress.duration_s": 2.5,
+    }
+    assert [c.kwargs["tags"] for c in backend.gauge.call_args_list] == [tags, tags, tags]
+    backend.incr.assert_not_called()
+    backend.timing.assert_not_called()
 
 
 def test_metrics_emit_only_known_values(backend):

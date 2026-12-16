@@ -1,3 +1,4 @@
+from contextlib import contextmanager
 from datetime import datetime
 from unittest.mock import Mock
 
@@ -43,6 +44,22 @@ def run(monkeypatch):
         return task, ti, task.execute({"ti": ti})
 
     return _run
+
+
+def test_progress_interval_is_forwarded(stock_execute, run, monkeypatch):
+    seen = {}
+
+    @contextmanager
+    def wrapped(context, *recorders, progress_interval=None):
+        seen["progress_interval"] = progress_interval
+        yield
+
+    monkeypatch.setattr("airflow_ingestion_stats.operators.base.record_transfer", wrapped)
+    task, ti, result = run(progress_interval=30)
+    assert result == "result"
+    assert seen["progress_interval"] == 30
+    assert task.transfer_stats is None
+    ti.xcom_push.assert_not_called()
 
 
 def test_collect_stats_false_runs_the_stock_operator_untouched(stock_execute, run):

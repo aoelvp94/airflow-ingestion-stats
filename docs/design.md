@@ -24,7 +24,7 @@ installed source. Everything else is a plan.
 | `files_read`, `files_written` | Objects or files |
 | `started_at`, `ended_at`, `duration_s` | UTC ISO 8601 timestamps; duration from a monotonic clock |
 | `cursor_field`, `cursor_value` | Incremental only; the value is a string and is set only on success |
-| `status` | `success` or `failed` |
+| `status` | `running` while a transfer is in progress, otherwise `success` or `failed` |
 | `requeried_fields` | Names of fields obtained by an opt-in re-query |
 
 `cursor_field` and `requeried_fields` are my additions to the brief.
@@ -52,6 +52,28 @@ OpenLineage details:
 - If a query reads several tables, the row count belongs to none of them, so input statistics are omitted.
 - Once an operator returns datasets, the provider skips its hook-level fallback (read), so those child query
   events disappear for wrapped tasks.
+
+## 2a. Progress
+
+A progress snapshot is the same `TransferStats` with `status: running`, the counts known so far and
+`duration_s` as elapsed time. `ended_at` and `cursor_value` stay empty. `running` is not a finished
+status: `finish` still publishes only `success` or `failed`.
+
+The interval is time, configurable, and off unless set. Thirty seconds is the interval to use when
+turning it on. Rows and bytes are snapshot fields. A row interval would mean a different amount of work
+for every route, and several routes do not know bytes until a call returns.
+
+The timer is a thread inside `record_transfer`, one place for every route. `add` does not read the clock,
+so a counter update stays one dict write when progress is off and one locked add when it is on. The
+thread is what produces a line during a blocked `get_records` or `insert_rows`. Routes keep feeding
+counters. The S3 parser flushes a local row count on each snapshot instead of calling `add` per row.
+
+Each snapshot is logged as JSON and sent as gauges `transfer.progress.*` (including `duration_s` in
+seconds). It is not pushed to XCom and not given to OpenLineage. The XCom key `transfer_stats` remains
+one finished record, which is what the view and current consumers read. OpenLineage statistics facets
+are completion facts on the complete or fail event; a partial count there would look final.
+
+`rows_written` in a snapshot counts only committed transactions, same as the finished record.
 
 ## 3. Getting stats from existing operators
 

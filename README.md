@@ -79,6 +79,7 @@ GenericTransferWithStats(
 | `cursor_field` | `GenericTransferWithStats` only. Reports the highest value of this source column, on success only. Saving it is up to the Dag: see [dags/postgres_to_postgres.py](dags/postgres_to_postgres.py) |
 | `collect_stats=False` | Runs the stock operator untouched |
 | `requery_counts=True` | Allows extra `count(*)` queries when the driver gives no exact count. The field is then listed in `requeried_fields` |
+| `progress_interval` | Seconds between progress snapshots. Unset follows `AIRFLOW_INGESTION_STATS_PROGRESS_INTERVAL`. `0` turns them off. Use `30` when you want them |
 
 `S3ToSqlWithStats` ([example](dags/s3_to_postgres.py)) and `HttpToS3WithStats` ([example](dags/http_to_s3.py))
 work the same way. `HttpToS3WithStats` adds one argument, `count_rows`: a function that takes the response and
@@ -90,7 +91,7 @@ Custom code can publish the same stats to XCom and metrics:
 from airflow_ingestion_stats.recorder import StreamRecorder, record_transfer
 
 recorder = StreamRecorder("orders")
-with record_transfer(context, recorder):
+with record_transfer(context, recorder, progress_interval=30):
     for batch in batches:
         load(batch)
         recorder.add("rows_written", batch.num_rows)
@@ -104,6 +105,58 @@ with record_transfer(context, recorder):
   Plain StatsD drops tags. Use InfluxDB-style tags, Datadog or OpenTelemetry to split by stream.
 - **OpenLineage**: `inputStatistics` and `outputStatistics` facets on the task event. When a query reads several
   tables, the input count is left out, because it belongs to none of them.
+
+## Progress
+
+A long transfer can log a snapshot of the same record while it is still running. The snapshot uses
+`status: "running"`, the counts measured so far, `started_at` and `duration_s` as elapsed time. The final
+record is unchanged: one XCom push, `success` or `failed`, same metrics as before.
+
+The snapshot is taken on a timer. Rows and bytes are fields of that snapshot, not the trigger. Row size
+varies, and a route often does not know the byte count until a call returns, so an interval in rows or
+bytes would not mean the same thing on every transfer. The recommended interval is 30 seconds.
+
+`record_transfer` owns the timer. Routes only feed counters, the same way they already do. The clock is
+not read on every row: updates stay a single addition, and a snapshot is still taken while a hook call is
+blocked in a read or an insert. The S3 parser keeps its row count beside the recorder and flushes it when
+a snapshot is taken, so a file is not counted once per row. `rows_written` is still only rows whose
+transaction has committed, so a snapshot can show more rows read than rows written. The cursor is still
+set only on success.
+
+Progress is off unless an interval is set. A transfer that finishes before the first tick logs nothing,
+and existing tasks keep today's logs and metrics.
+
+| Knob | Effect |
+|---|---|
+| `progress_interval=30` on an operator or on `record_transfer` | Snapshot every 30 seconds. This wins over the environment variable |
+| `progress_interval=0` | No snapshots, even when the variable is set |
+| `AIRFLOW_INGESTION_STATS_PROGRESS_INTERVAL` | Used when the argument is left unset. Unset or `0` means off |
+
+Snapshots go to two places:
+
+- **Task log**, one JSON object per stream, the same fields as the record.
+- **Gauges** `transfer.progress.rows_*`, `transfer.progress.bytes_*`, `transfer.progress.files_*` and
+  `transfer.progress.duration_s` (seconds). Tags match the final metrics, with `status=running`. These are
+  not counters, so they are not added to `transfer.rows_*`.
+
+They are not written to the `transfer_stats` XCom. That key stays the finished record. A snapshot pushed
+there would replace what the Ingestion view reads, and a task that stopped between snapshots could leave
+`status: running` as its result. The view is unchanged: a run that is still going shows the parts that
+have finished.
+
+OpenLineage does not get snapshots. Its statistics facets are sent on the complete or fail event and are
+the final counts. A partial `rowCount` on that event would be indistinguishable from the finished one.
+
+HTTP to S3 counts the response once the body has been read, and the object once it has been stored. A
+snapshot during the download can still have empty byte counts, because that route does not measure them
+earlier.
+
+This line was logged while the Postgres to Postgres end-to-end Dag copied 40 rows, with each insert delayed so
+the copy outlasted a 0.4 second interval. `rows_written` is 0 because that batch had not committed yet:
+
+```
+transfer progress {"stream": "orders", "source_uri": "postgres://127.0.0.1:27432/source", "destination_uri": "postgres://127.0.0.1:27432/target/public.orders", "rows_read": 40, "rows_written": 0, "started_at": "2026-12-16T14:19:28.450516+00:00", "duration_s": 1.2020240929999773, "status": "running"}
+```
 
 ## The Ingestion view
 

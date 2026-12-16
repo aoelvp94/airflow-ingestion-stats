@@ -22,6 +22,8 @@ WRAPPERS = {
     "off": {"collect_stats": False},
     "on": {},
     "on_count_rows": {},
+    # Progress is armed by AIRFLOW_INGESTION_STATS_PROGRESS_INTERVAL in the benchmark runner.
+    "on_progress": {},
 }
 
 
