@@ -162,17 +162,18 @@ The task log then prints the finished record on one line that starts with `trans
 the one pushed to XCom. Snapshots stay out of XCom.
 
 The shots below are from Airflow 3.4.0 running locally. Dag `postgres_to_postgres`, task `copy_orders`,
-copied 50 orders with each insert delayed, and `AIRFLOW_INGESTION_STATS_PROGRESS_INTERVAL` set to 1 second,
-so several snapshots fired before the batch committed. The log shows those `transfer progress` lines and
-then the finished record (`status` success, 50 rows read and 50 written):
+copied 600 orders, 150 rows per page, committing every 50. Each insert was delayed, and
+`AIRFLOW_INGESTION_STATS_PROGRESS_INTERVAL` was 1 second, so several batches committed while snapshots
+fired. The log shows both counts moving (150 read and 50 written, then 300 and 150, then 600 and 550)
+and then the finished record (`status` success, 600 read and 600 written):
 
 ![The task log: transfer progress lines, then the finished record](docs/screenshots/07-progress-log.png)
 
 The gauges `transfer.progress.*` are not in a screenshot. This stack leaves `statsd_on` and `otel_on` off,
 and `compose.yaml` has no StatsD, Prometheus, or Grafana service, so there is no metrics view to open.
 
-The Ingestion tab for that Dag still has one finished record for the run. The snapshots were not stored
-beside it.
+The Ingestion tab for that Dag still has one finished record for the run: 600 rows in and 600 out.
+The snapshots were not stored beside it.
 
 ![The Ingestion tab with one success record](docs/screenshots/08-ingestion-one-record.png)
 
