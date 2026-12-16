@@ -147,7 +147,8 @@ nothing rather than a partial count.
 - Unit tests: contract, XCom, metrics, OpenLineage, and the commit-aware counter, including rollback.
 - e2e: one Dag per transfer, asserting stats against real counts in the target.
 - Benchmark: stock operator against wrapped operator, 100k and 1M rows, at least 5 runs each, a fresh process
-  per run, median wall time and peak RSS. Measured results are in the README and in `bench/results/`.
+  per run, median wall time and peak RSS. Mode `on_progress` is the same comparison with progress on.
+  Measured results are in the README and in `bench/results/`.
 - Docker Compose uses non-default ports, because 5432, 8080 and 9000 are already taken on this machine.
 
 ## 6. Object store
