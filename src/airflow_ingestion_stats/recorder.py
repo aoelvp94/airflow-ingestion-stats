@@ -13,7 +13,7 @@ from typing import Any, Literal
 
 from airflow.sdk.exceptions import AirflowSkipException, TaskDeferred
 
-from airflow_ingestion_stats.contract import COUNT_FIELDS, TransferStats
+from airflow_ingestion_stats.contract import COUNT_FIELDS, TransferStats, dump_streams
 from airflow_ingestion_stats.publishers.metrics import publish_metrics, publish_progress
 from airflow_ingestion_stats.publishers.xcom import publish_xcom
 
@@ -275,6 +275,7 @@ def _publish(
     except Exception:
         log.exception("Could not build transfer stats")
         return
+    log.info("transfer stats %s", json.dumps(dump_streams(streams)))
     for publish in (
         lambda: publish_xcom(ti, streams),
         lambda: publish_metrics(streams, dag_id=ti.dag_id, task_id=ti.task_id),

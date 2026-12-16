@@ -158,6 +158,24 @@ the copy outlasted a 0.4 second interval. `rows_written` is 0 because that batch
 transfer progress {"stream": "orders", "source_uri": "postgres://127.0.0.1:27432/source", "destination_uri": "postgres://127.0.0.1:27432/target/public.orders", "rows_read": 40, "rows_written": 0, "started_at": "2026-12-16T14:19:28.450516+00:00", "duration_s": 1.2020240929999773, "status": "running"}
 ```
 
+The task log then prints the finished record on one line that starts with `transfer stats`. That payload is
+the one pushed to XCom. Snapshots stay out of XCom.
+
+The shots below are from Airflow 3.4.0 running locally. Dag `postgres_to_postgres`, task `copy_orders`,
+copied 50 orders with each insert delayed, and `AIRFLOW_INGESTION_STATS_PROGRESS_INTERVAL` set to 1 second,
+so several snapshots fired before the batch committed. The log shows those `transfer progress` lines and
+then the finished record (`status` success, 50 rows read and 50 written):
+
+![The task log: transfer progress lines, then the finished record](docs/screenshots/07-progress-log.png)
+
+The gauges `transfer.progress.*` are not in a screenshot. This stack leaves `statsd_on` and `otel_on` off,
+and `compose.yaml` has no StatsD, Prometheus, or Grafana service, so there is no metrics view to open.
+
+The Ingestion tab for that Dag still has one finished record for the run. The snapshots were not stored
+beside it.
+
+![The Ingestion tab with one success record](docs/screenshots/08-ingestion-one-record.png)
+
 ## The Ingestion view
 
 One card per Dag, task and stream, with a trend and one line per run: rows, bytes, duration, status, mapped parts

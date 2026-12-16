@@ -123,6 +123,16 @@ def test_progress_snapshot_is_running_and_the_final_record_is_unchanged(ti, prog
     assert (stats["rows_read"], stats["rows_written"]) == (5, 2)
     assert ti.xcom_push.call_count == 1
     assert recorder.stats.status == "success"
+    finished = [
+        json.loads(message.removeprefix("transfer stats "))
+        for message in progress_log
+        if message.startswith("transfer stats ")
+    ]
+    assert len(finished) == 1
+    assert finished[0]["streams"][0]["status"] == "success"
+    assert progress_log.index(
+        next(m for m in progress_log if m.startswith("transfer progress "))
+    ) < progress_log.index(next(m for m in progress_log if m.startswith("transfer stats ")))
 
 
 def test_progress_publishes_gauges_and_not_extra_counters(ti, progress_log):

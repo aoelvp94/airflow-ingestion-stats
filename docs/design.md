@@ -70,7 +70,8 @@ counters. The S3 parser flushes a local row count on each snapshot instead of ca
 
 Each snapshot is logged as JSON and sent as gauges `transfer.progress.*` (including `duration_s` in
 seconds). It is not pushed to XCom and not given to OpenLineage. The XCom key `transfer_stats` remains
-one finished record, which is what the view and current consumers read. OpenLineage statistics facets
+one finished record, which is what the view and current consumers read. That finished record is also
+logged, as `transfer stats`, after the last snapshot. OpenLineage statistics facets
 are completion facts on the complete or fail event; a partial count there would look final.
 
 `rows_written` in a snapshot counts only committed transactions, same as the finished record.
