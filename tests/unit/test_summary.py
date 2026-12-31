@@ -63,6 +63,11 @@ def test_mapped_parts_are_summed_and_timed_end_to_end():
     assert (merged["duration_s"], merged["status"]) == (15.0, "failed")
 
 
+def test_a_running_part_keeps_that_status():
+    merged = merge([TransferStats(rows_read=4, status="running", duration_s=3.0)])
+    assert (merged["status"], merged["rows_read"], merged["duration_s"]) == ("running", 4, 3.0)
+
+
 def test_entries_it_cannot_read_are_counted_not_fatal():
     streams, unreadable = summarize([Entry("s3://xcom/ref"), Entry({"schema_version": 99}), entry()])
     assert (streams, unreadable) == ([], 2)

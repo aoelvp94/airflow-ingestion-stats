@@ -12,7 +12,11 @@ if TYPE_CHECKING:
 def build_lineage(
     stats: TransferStats | None, inputs: Sequence[Any], outputs: Sequence[Any]
 ) -> OperatorLineage:
-    """Attach statistics facets, but only where a count belongs to exactly one dataset."""
+    """Attach statistics facets for a finished transfer, where a count belongs to one dataset.
+
+    Progress snapshots are not sent here. These facets ride the complete or fail event and are
+    the final counts; a partial ``rowCount`` would look the same as the finished one.
+    """
     from airflow.providers.openlineage.extractors import OperatorLineage
     from openlineage.client.event_v2 import InputDataset, OutputDataset
     from openlineage.client.facet_v2 import (

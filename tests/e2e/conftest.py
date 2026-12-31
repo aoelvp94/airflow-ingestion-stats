@@ -43,6 +43,7 @@ class DagResult:
     stats: dict[str, TransferStats]
     metrics: list[str]
     events: list[dict[str, Any]]
+    log: str
 
     def event(self, task_id: str, event_type: str) -> dict[str, Any]:
         name = f".{task_id}"
@@ -68,7 +69,7 @@ def orders():
 
 @pytest.fixture
 def run_dag(tmp_path):
-    def _run(dag_id: str, dags_folder: Path = ROOT / "dags") -> DagResult:
+    def _run(dag_id: str, dags_folder: Path = ROOT / "dags", env: dict[str, str] | None = None) -> DagResult:
         lineage_file = tmp_path / f"{dag_id}.jsonl"
         lineage_file.unlink(missing_ok=True)
         packets: list[str] = []
@@ -87,17 +88,21 @@ def run_dag(tmp_path):
 
             listener = threading.Thread(target=receive)
             listener.start()
-            env = os.environ | {
-                "AIRFLOW__CORE__DAGS_FOLDER": str(dags_folder),
-                "AIRFLOW__METRICS__STATSD_ON": "True",
-                "AIRFLOW__METRICS__STATSD_HOST": "127.0.0.1",
-                "AIRFLOW__METRICS__STATSD_PORT": str(server.getsockname()[1]),
-                "AIRFLOW__METRICS__STATSD_INFLUXDB_ENABLED": "True",
-                "AIRFLOW__OPENLINEAGE__NAMESPACE": "e2e",
-                "AIRFLOW__OPENLINEAGE__TRANSPORT": json.dumps(
-                    {"type": "file", "log_file_path": str(lineage_file), "append": True}
-                ),
-            }
+            env = (
+                os.environ
+                | {
+                    "AIRFLOW__CORE__DAGS_FOLDER": str(dags_folder),
+                    "AIRFLOW__METRICS__STATSD_ON": "True",
+                    "AIRFLOW__METRICS__STATSD_HOST": "127.0.0.1",
+                    "AIRFLOW__METRICS__STATSD_PORT": str(server.getsockname()[1]),
+                    "AIRFLOW__METRICS__STATSD_INFLUXDB_ENABLED": "True",
+                    "AIRFLOW__OPENLINEAGE__NAMESPACE": "e2e",
+                    "AIRFLOW__OPENLINEAGE__TRANSPORT": json.dumps(
+                        {"type": "file", "log_file_path": str(lineage_file), "append": True}
+                    ),
+                }
+                | (env or {})
+            )
             before = query("airflow_db", "SELECT now()")
             try:
                 process = subprocess.run(
@@ -106,12 +111,14 @@ def run_dag(tmp_path):
             finally:
                 done.set()
                 listener.join()
-        (tmp_path / f"{dag_id}.log").write_text(process.stdout + process.stderr)
+        log = process.stdout + process.stderr
+        (tmp_path / f"{dag_id}.log").write_text(log)
         return DagResult(
             returncode=process.returncode,
             stats=read_stats(dag_id, before),
             metrics=[p for p in packets if "transfer." in p],
             events=[json.loads(line) for line in lineage_file.read_text().splitlines()],
+            log=log,
         )
 
     return _run

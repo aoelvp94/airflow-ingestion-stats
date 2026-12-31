@@ -41,7 +41,7 @@ class TransferStats:
     duration_s: float | None = None
     cursor_field: str | None = None
     cursor_value: str | None = None
-    status: Literal["success", "failed"] | None = None
+    status: Literal["running", "success", "failed"] | None = None
     requeried_fields: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
@@ -49,8 +49,8 @@ class TransferStats:
             value = getattr(self, name)
             if value is not None and (type(value) is not int or value < 0):
                 raise ValueError(f"{name} must be a non-negative int or None, got {value!r}")
-        if self.status not in (None, "success", "failed"):
-            raise ValueError(f"status must be 'success', 'failed' or None, got {self.status!r}")
+        if self.status not in (None, "running", "success", "failed"):
+            raise ValueError(f"status must be 'running', 'success', 'failed' or None, got {self.status!r}")
         if unknown := set(self.requeried_fields) - set(COUNT_FIELDS):
             raise ValueError(f"requeried_fields has unknown names: {sorted(unknown)}")
         for name in ("source_uri", "destination_uri"):

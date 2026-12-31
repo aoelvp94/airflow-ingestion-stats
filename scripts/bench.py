@@ -1,7 +1,11 @@
 """Overhead benchmark: stock operator, wrapped with stats off, wrapped with stats on.
 
+``on_progress`` is stats on plus time-based progress snapshots. The interval is
+``BENCH_PROGRESS_INTERVAL`` seconds, or the package's recommended 30 when that is unset.
+
 Every run is a fresh ``airflow dags test`` process. Task wall time is the task instance's
-end_date - start_date from the Airflow database; peak RSS is the process's own, read from wait4.
+end_date - start_date from the Airflow database. Peak RSS is the process's own, read from
+wait4. ``ru_maxrss`` is bytes on macOS and KiB on Linux; it is stored here as bytes.
 """
 
 from __future__ import annotations
@@ -30,19 +34,23 @@ CASES = {
     "pg_full": {
         "dag": "bench_pg_full",
         "table": ("target_pg", "public.orders"),
-        "modes": ["stock", "off", "on"],
+        "modes": ["stock", "off", "on", "on_progress"],
     },
     "pg_incremental": {
         "dag": "bench_pg_incremental",
         "table": ("target_pg", "public.orders_incremental"),
-        "modes": ["stock", "off", "on"],
+        "modes": ["stock", "off", "on", "on_progress"],
     },
     "s3_pg": {
         "dag": "bench_s3_pg",
         "table": ("target_pg", "public.orders_from_s3"),
-        "modes": ["stock", "off", "on"],
+        "modes": ["stock", "off", "on", "on_progress"],
     },
-    "http_s3": {"dag": "bench_http_s3", "table": None, "modes": ["stock", "off", "on", "on_count_rows"]},
+    "http_s3": {
+        "dag": "bench_http_s3",
+        "table": None,
+        "modes": ["stock", "off", "on", "on_count_rows", "on_progress"],
+    },
 }
 
 
@@ -111,6 +119,9 @@ def run_once(case: str, mode: str, size: int, source_rows: int, api_port: int, s
             {"type": "file", "log_file_path": str(lineage), "append": True}
         ),
     }
+    progress_interval = _progress_interval(mode)
+    if progress_interval is not None:
+        env["AIRFLOW_INGESTION_STATS_PROGRESS_INTERVAL"] = progress_interval
     if case == "s3_pg":
         sql("target_pg", "TRUNCATE public.orders_from_s3")
     before = sql("airflow_db", "SELECT now()")[0][0]
@@ -124,6 +135,8 @@ def run_once(case: str, mode: str, size: int, source_rows: int, api_port: int, s
         _, status, usage = os.wait4(process.pid, 0)
     process_s = time.perf_counter() - started
     returncode = os.waitstatus_to_exitcode(status)
+    # wait4 reports bytes on macOS and KiB on Linux.
+    peak_rss_bytes = usage.ru_maxrss if platform.system() == "Darwin" else usage.ru_maxrss * 1024
     tasks = sql(
         "airflow_db",
         "SELECT extract(epoch FROM end_date - start_date)::float8, state FROM task_instance "
@@ -145,7 +158,8 @@ def run_once(case: str, mode: str, size: int, source_rows: int, api_port: int, s
         "state": task[1],
         "task_s": task[0],
         "process_s": process_s,
-        "peak_rss_bytes": usage.ru_maxrss,
+        "peak_rss_bytes": peak_rss_bytes,
+        "progress_interval_s": None if progress_interval is None else float(progress_interval),
         "load1_before": load_before,
         "load1_after": os.getloadavg()[0],
         "stats": stats,
@@ -201,18 +215,48 @@ def verify(result: dict, spec: dict, size: int) -> None:
 
 
 def environment() -> dict:
-    def sysctl(name: str) -> str:
-        return subprocess.run(["sysctl", "-n", name], capture_output=True, text=True).stdout.strip()
-
     def out(*cmd: str) -> str:
         return subprocess.run(cmd, capture_output=True, text=True).stdout.strip()
 
-    return {
-        "model": sysctl("hw.model"),
-        "cpu": sysctl("machdep.cpu.brand_string"),
-        "cores": int(sysctl("hw.ncpu")),
-        "memory_bytes": int(sysctl("hw.memsize")),
-        "macos": out("sw_vers", "-productVersion"),
+    system = platform.system()
+    if system == "Darwin":
+
+        def sysctl(name: str) -> str:
+            return subprocess.run(["sysctl", "-n", name], capture_output=True, text=True).stdout.strip()
+
+        machine = {
+            "model": sysctl("hw.model"),
+            "cpu": sysctl("machdep.cpu.brand_string"),
+            "cores": int(sysctl("hw.ncpu")),
+            "memory_bytes": int(sysctl("hw.memsize")),
+            "os": f"macOS {out('sw_vers', '-productVersion')}",
+        }
+    else:
+        cpu = next(
+            (
+                line.split(":", 1)[1].strip()
+                for line in Path("/proc/cpuinfo").read_text().splitlines()
+                if line.startswith("model name")
+            ),
+            platform.processor(),
+        )
+        mem_kb = next(
+            (
+                int(line.split()[1])
+                for line in Path("/proc/meminfo").read_text().splitlines()
+                if line.startswith("MemTotal")
+            ),
+            0,
+        )
+        machine = {
+            "model": platform.node(),
+            "cpu": cpu,
+            "cores": os.cpu_count(),
+            "memory_bytes": mem_kb * 1024,
+            "os": platform.platform(),
+        }
+    return machine | {
+        "system": system,
         "docker_client": out("docker", "version", "--format", "{{.Client.Version}}"),
         "docker_server": out("docker", "version", "--format", "{{.Server.Version}}"),
         "docker_vm": out("docker", "info", "--format", "ncpu={{.NCPU}} mem={{.MemTotal}}"),
@@ -232,9 +276,24 @@ def environment() -> dict:
                 "airflow-ingestion-stats",
             )
         },
-        "running_containers": len(out("docker", "ps", "-q").split()),
+        "running_containers": len([line for line in out("docker", "ps", "-q").splitlines() if line]),
         "load_average_start": os.getloadavg(),
     }
+
+
+def _progress_interval(mode: str) -> str | None:
+    if mode != "on_progress":
+        return None
+    from airflow_ingestion_stats.recorder import RECOMMENDED_PROGRESS_INTERVAL_S
+
+    return os.environ.get("BENCH_PROGRESS_INTERVAL", f"{RECOMMENDED_PROGRESS_INTERVAL_S:g}")
+
+
+def _modes(case: str, requested: list[str] | None) -> list[str]:
+    modes = CASES[case]["modes"]
+    if not requested:
+        return modes
+    return [mode for mode in modes if mode in requested]
 
 
 def run(args: argparse.Namespace) -> None:
@@ -248,10 +307,14 @@ def run(args: argparse.Namespace) -> None:
         sink.bind(("127.0.0.1", 0))
         sink_port = sink.getsockname()[1]
         meta = environment() | {"command": " ".join(sys.argv), "runs_per_case": args.runs}
+        if not args.modes or "on_progress" in args.modes:
+            meta["on_progress_interval_s"] = float(_progress_interval("on_progress"))
         try:
             for case in cases:
                 for size in args.sizes:
-                    modes = CASES[case]["modes"]
+                    modes = _modes(case, args.modes)
+                    if not modes:
+                        continue
                     for mode in modes:
                         run_once(case, mode, size, source_rows, api_port, sink_port)
                     for index in range(args.runs):
@@ -297,6 +360,7 @@ def _write_csv(path: Path, runs: list[dict]) -> None:
         "target_rows",
         "stored_bytes",
         "lineage_bytes",
+        "progress_interval_s",
         "rows_read",
         "rows_written",
         "bytes_read",
@@ -324,22 +388,28 @@ def median_by(runs: list[dict], key: str) -> dict[tuple, float]:
 def report(args: argparse.Namespace) -> None:
     data = json.loads(Path(args.file).read_text())
     runs = data["runs"]
+    baseline = args.baseline
     task, process, rss = (median_by(runs, k) for k in ("task_s", "process_s", "peak_rss_bytes"))
     counts: dict[tuple, int] = {}
     for r in runs:
         counts[(r["case"], r["size"], r["mode"])] = counts.get((r["case"], r["size"], r["mode"]), 0) + 1
     lines = [
-        "| Case | Rows | Mode | Runs | Task wall time, median (s) | vs stock | Process wall time, median (s) "
-        "| Peak RSS, median (MiB) | vs stock |",
+        "| Case | Rows | Mode | Runs | Task wall time, median (s) | vs "
+        + baseline
+        + " | Process wall time, median (s) | Peak RSS, median (MiB) | vs "
+        + baseline
+        + " |",
         "|---|---|---|---|---|---|---|---|---|",
     ]
     for key in sorted(task, key=lambda k: (list(CASES).index(k[0]), k[1], CASES[k[0]]["modes"].index(k[2]))):
         case, size, mode = key
-        base = (case, size, "stock")
+        base = (case, size, baseline)
 
         def delta(table: dict, scale: float = 1.0, key=key, base=base) -> str:
-            if key == base:
+            if key[2] == baseline:
                 return "baseline"
+            if base not in table or not table[base]:
+                return "n/a"
             diff = table[key] - table[base]
             return f"{diff / scale:+.3f} ({diff / table[base] * 100:+.1f}%)"
 
@@ -357,10 +427,16 @@ if __name__ == "__main__":
     p.add_argument("--runs", type=int, default=5)
     p.add_argument("--sizes", type=int, nargs="+", default=[100_000, 1_000_000])
     p.add_argument("--cases", nargs="+", choices=list(CASES))
+    p.add_argument(
+        "--modes",
+        nargs="+",
+        choices=["stock", "off", "on", "on_count_rows", "on_progress"],
+    )
     p.add_argument("--out")
     p.set_defaults(func=run)
     p = sub.add_parser("report")
     p.add_argument("file")
+    p.add_argument("--baseline", default="stock")
     p.set_defaults(func=report)
     ns = parser.parse_args()
     ns.func(ns)

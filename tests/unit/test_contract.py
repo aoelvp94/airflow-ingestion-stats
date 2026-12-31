@@ -36,9 +36,16 @@ def test_counts_must_be_non_negative_ints(value):
         TransferStats(rows_read=value)
 
 
+def test_running_is_a_partial_snapshot_and_still_round_trips():
+    stats = TransferStats(stream="orders", rows_read=5, duration_s=1.25, status="running")
+    assert stats.to_dict()["status"] == "running"
+    assert "ended_at" not in stats.to_dict()
+    assert load_streams(dump_streams([stats])) == [stats]
+
+
 def test_status_and_requeried_fields_are_validated():
     with pytest.raises(ValueError, match="status"):
-        TransferStats(status="running")
+        TransferStats(status="paused")
     with pytest.raises(ValueError, match="requeried_fields"):
         TransferStats(requeried_fields=("stream",))
 

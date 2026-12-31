@@ -13,6 +13,22 @@ def finish(recorder, status="success"):
     return recorder.finish(status=status, started_at=datetime.now(UTC), duration_s=0.0)
 
 
+def test_parsed_file_flushes_rows_into_a_progress_snapshot(tmp_path):
+    path = tmp_path / "data"
+    path.write_bytes(b"1\n2\n3\n")
+    recorder = StreamRecorder("file")
+    started = datetime.now(UTC)
+    rows = count_parsed_file(lambda p: open(p).read().split(), recorder)(str(path))
+    assert next(rows) == "1"
+    snapshot = recorder.snapshot(started_at=started, duration_s=1.5)
+    assert recorder.stats is None
+    assert snapshot.status == "running"
+    assert snapshot.ended_at is None
+    assert (snapshot.rows_read, snapshot.files_read, snapshot.bytes_read) == (1, 1, 6)
+    assert list(rows) == ["2", "3"]
+    assert finish(recorder).rows_read == 3
+
+
 def test_parsed_file_counts_bytes_and_consumed_rows(tmp_path):
     path = tmp_path / "data"
     path.write_bytes(b"1\n2\n3\n")
