@@ -5,7 +5,8 @@ status and cursor, per stream. Any value a transfer does not know stays empty. N
 
 ![All streams in the Ingestion view](docs/screenshots/02-overview.png)
 
-Enabling stats, without parsing an HTTP body, stayed inside the run-to-run spread of this benchmark.
+With stats on, the median task time for 1,000,000-row Postgres → Postgres (full) was 10.366 s against
+10.345 s stock (+0.021 s, +0.2%).
 
 Status: the contract, the three publishers, the transfers below, the "Ingestion" view and the overhead
 benchmark work. See [docs/design.md](docs/design.md) for the design, [Overhead](#overhead) for the measured
@@ -207,14 +208,15 @@ stock (+0.158 s, +8.1%), and median peak RSS 654.7 MiB against 412.1 MiB (+242.6
 parses the JSON body. At 100,000 events the task-time median was still inside the spread; peak RSS was 12.359
 MiB above stock (+4.0%).
 
-To run it again:
+To run it again (omit `--out` so the run writes a new UTC-timestamped file under `bench/results/`,
+instead of overwriting the published `2026-12-04-m4` results):
 
 ```bash
-just bench --runs 5 --sizes 100000 1000000 --out 2026-12-04-m4.json
+just bench --runs 5 --sizes 100000 1000000
 ```
 
 ```bash
-uv run python scripts/bench.py report bench/results/2026-12-04-m4.json
+uv run python scripts/bench.py report bench/results/<timestamp>.json
 ```
 
 ## Why a mixin

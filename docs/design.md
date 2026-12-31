@@ -1,13 +1,14 @@
 # Design: ingestion stats for Airflow 3 transfers
 
-Working package name: `airflow-ingestion-stats`. Standalone, with no dependency on other projects.
+Package: `airflow-ingestion-stats`. Standalone, with no dependency on other projects. The contract, the
+three publishers, the transfer wrappers, the Ingestion view and the overhead benchmark all ship today.
 
 Target versions, from the official 3.4.0 constraints file: Airflow 3.4.0, Task SDK 1.4.0, common-sql 2.4.0,
 postgres 7.1.1, amazon 9.39.0, http 6.3.0, openlineage 2.21.0. Newer provider releases exist on PyPI;
 the constraint set is the tested combination, so `uv.lock` follows it.
 
-"Probed" below means I ran it against these versions in a throwaway environment. "Read" means I read the
-installed source. Everything else is a plan.
+"Probed" below means it was checked against these versions in a throwaway environment. "Read" means the
+installed source was inspected. The sections below describe that shipped design.
 
 ## 1. Contract
 
