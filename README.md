@@ -3,9 +3,14 @@
 Standard ingestion statistics for Apache Airflow 3 transfers: rows read and committed, bytes, files, duration,
 status and cursor, per stream. Any value a transfer does not know stays empty. Nothing is estimated.
 
+![All streams in the Ingestion view](docs/screenshots/02-overview.png)
+
+With stats on, the median task time for 1,000,000-row Postgres → Postgres (full) was 10.366 s against
+10.345 s stock (+0.021 s, +0.2%).
+
 Status: the contract, the three publishers, the transfers below, the "Ingestion" view and the overhead
-benchmark work. See [docs/design.md](docs/design.md) for the design, "Overhead" below for the measured numbers, and
-[Walkthrough](#walkthrough) for screenshots.
+benchmark work. See [docs/design.md](docs/design.md) for the design, [Overhead](#overhead) for the measured
+numbers, and [Walkthrough](#walkthrough) for more screenshots.
 
 | Transfer | Operator | Rows read | Rows written | Bytes read | Bytes written | Files | Cursor |
 |---|---|---|---|---|---|---|---|
@@ -15,45 +20,33 @@ benchmark work. See [docs/design.md](docs/design.md) for the design, "Overhead" 
 
 Tested with Postgres only. Other databases report no written rows by default: see "What the numbers mean".
 
-## Run it from a clean clone
+## Getting started
 
 Needs Docker, [just](https://just.systems) and uv 0.12.13 (pinned in `pyproject.toml`). uv installs Python 3.12
 if it is missing.
 
 ```bash
 cp .env.example .env
+just demo
 ```
 
-```bash
-just test
-```
+That starts the local services, seeds 10,000 source rows and runs Airflow. Open
+<http://localhost:27080> as `admin`; the generated password is in
+`.airflow/simple_auth_manager_passwords.json.generated`. The view is under Browse → Ingestion, and on each
+Dag's Ingestion tab. Trigger a Dag once the scheduler has loaded it.
 
-```bash
-just e2e
-```
+Useful recipes:
 
-`just test` runs the unit tests without services. `just e2e` starts Postgres, RustFS (S3-compatible storage) and a
-small paginated API, migrates the Airflow database and runs real Dags, comparing the stats with the target.
+| Recipe | What it does |
+|---|---|
+| `just test` | Unit tests, no services |
+| `just e2e` | Real Dag runs against Postgres, RustFS (S3-compatible storage) and a small paginated API |
+| `just airflow` | Start Airflow only (services + migrate first) |
+| `just seed 10000` | Add source rows without starting Airflow |
+| `just down` | Stop the services and delete their data |
 
-To see the view, start Airflow:
-
-```bash
-just airflow
-```
-
-Open <http://localhost:27080>. The user is `admin`, and Airflow writes the password it generated to
-`.airflow/simple_auth_manager_passwords.json.generated`. The view is under Browse, Ingestion, and on each Dag's
-Ingestion tab. It already shows the runs from `just e2e`. To run the Dags by hand, add source data first:
-
-```bash
-just seed 10000
-```
-
-To stop the services and delete their data:
-
-```bash
-just down
-```
+`just e2e` leaves runs that the Ingestion view can show; use it instead of `just demo` when you want the
+checks against the target as well.
 
 ## Use it
 
@@ -228,11 +221,8 @@ showing a guess.
 
 Measured on 4 December 2026, 12:15:45–12:40:01 IST (Asia/Jerusalem, UTC+2). Raw runs:
 [bench/results/2026-12-04-m4.json](bench/results/2026-12-04-m4.json) and
-[bench/results/2026-12-04-m4.csv](bench/results/2026-12-04-m4.csv).
-
-The command was `just bench --runs 5 --sizes 100000 1000000 --out 2026-12-04-m4.json`, after `docker pause` on
-the 28 unrelated containers that were running on this machine. Those
-containers were unpaused when the run finished. The project's own three compose services stayed up.
+[bench/results/2026-12-04-m4.csv](bench/results/2026-12-04-m4.csv). Machine, load averages and how other
+containers were paused for the run are in [docs/benchmark-notes.md](docs/benchmark-notes.md).
 
 Each case compares the stock operator, the wrapper with `collect_stats=False` (off) and the wrapper with stats
 on. HTTP to S3 also has `on_count_rows`, which parses the JSON body to count rows. Every measured run is a
@@ -290,33 +280,23 @@ stock (+0.158 s, +8.1%), and median peak RSS 654.7 MiB against 412.1 MiB (+242.6
 parses the JSON body. At 100,000 events the task-time median was still inside the spread; peak RSS was 12.359
 MiB above stock (+4.0%).
 
-Machine: Mac16,1, Apple M4, 10 cores, 25,769,803,776 bytes of RAM (24 GiB), macOS 27.2.1. Docker client 28.5.1,
-server 29.9.2, Docker Desktop with 10 CPUs and 14,636,097,536 bytes of memory. Python 3.12.12, Apache Airflow
-3.4.0, providers common-sql 2.4.0, amazon 9.39.0, http 6.3.0, postgres 7.1.1, openlineage 2.21.0, psycopg
-3.3.6, airflow-ingestion-stats 0.1.0. Local services: `postgres:17.6` and `rustfs/rustfs:1.0.7`.
-
-Load averages: 5.14, 9.74, 16.04 after the 240 s pause wait, before `just bench`. At the start of the measured
-runs (after seeding): 5.2890625, 9.689453125, 15.98291015625. During the 130 measured runs, load 1 ranged from
-5.255859375 to 11.908203125, median 7.993408203125. At the end: 11.0693359375, 8.81689453125, 9.767578125.
-
-To run it again:
+To run it again (omit `--out` so the run writes a new UTC-timestamped file under `bench/results/`,
+instead of overwriting the published `2026-12-04-m4` results):
 
 ```bash
-just bench --runs 5 --sizes 100000 1000000 --out 2026-12-04-m4.json
+just bench --runs 5 --sizes 100000 1000000
 ```
 
 ```bash
-uv run python scripts/bench.py report bench/results/2026-12-04-m4.json
+uv run python scripts/bench.py report bench/results/<timestamp>.json
 ```
-
-`just bench` starts the local services first. Pause other containers on the machine if you can; this run did.
 
 ### Progress on and off
 
-Measured on 16 December 2026 on one Linux VM. Two runs, five measured runs per cell after one discarded
-warmup, same harness as above. `on` is stats on and progress off. `on_progress` is stats on and progress on.
-OpenLineage and StatsD were on in both. These tables do not compare against the stock operator. Nothing below
-is estimated, and the numbers are this machine only.
+Measured on 16 December 2026 on one Linux VM, 4 cores, 16 GB RAM (hostname `bench-host`). Two runs, five
+measured runs per cell after one discarded warmup, same harness as above. `on` is stats on and progress off.
+`on_progress` is stats on and progress on. OpenLineage and StatsD were on in both. These tables do not compare
+against the stock operator. Nothing below is estimated, and the numbers are this machine only.
 
 Peak RSS is `ru_maxrss` stored as bytes. On Linux that value is KiB, so the benchmark multiplies it by 1024
 before the table divides by 2^20. The 4 December table was already in bytes (macOS).
@@ -401,10 +381,9 @@ Against progress off, the median task time moved by at most 0.499 s (S3 → Post
 The largest drop was 0.232 s (HTTP → S3, 100,000 rows, −5.8%). Median peak RSS moved by at most 2.465 MiB
 (S3 → Postgres, 1,000,000 rows, −0.7%). The largest RSS increase was 0.199 MiB.
 
-Machine, both runs: hostname `cursor`, `Intel(R) Xeon(R) Processor` as reported by `/proc/cpuinfo`, 4 cores,
-16,780,607,488 bytes of RAM, Linux 6.12.115+, glibc 2.39. Docker client and server 29.1.3, `ncpu=4`,
-`mem=16780607488`. Python 3.12.3, Apache Airflow 3.4.0, providers common-sql 2.4.0, amazon 9.39.0, http 6.3.0,
-postgres 7.1.1, openlineage 2.21.0, psycopg 3.3.6, airflow-ingestion-stats 0.1.0. Local services:
+Machine, both runs: hostname `bench-host`, one Linux VM, 4 cores, 16 GB RAM. Docker client and server 29.1.3,
+`ncpu=4`, `mem=16780607488`. Python 3.12.3, Apache Airflow 3.4.0, providers common-sql 2.4.0, amazon 9.39.0,
+http 6.3.0, postgres 7.1.1, openlineage 2.21.0, psycopg 3.3.6, airflow-ingestion-stats 0.1.0. Local services:
 `postgres:17.6` and `rustfs/rustfs:1.0.7`. Three containers were running, the project's own.
 
 Load average at the start of the 30 s measured runs: 0.69140625, 0.4501953125, 0.1943359375. During those

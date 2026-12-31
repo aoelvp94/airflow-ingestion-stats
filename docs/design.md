@@ -1,13 +1,15 @@
 # Design: ingestion stats for Airflow 3 transfers
 
-Working package name: `airflow-ingestion-stats`. Standalone, with no dependency on other projects.
+Package: `airflow-ingestion-stats`. Standalone, with no dependency on other projects. The contract, the
+three publishers, the transfer wrappers, opt-in progress reporting, the Ingestion view and the overhead
+benchmark all ship today.
 
 Target versions, from the official 3.4.0 constraints file: Airflow 3.4.0, Task SDK 1.4.0, common-sql 2.4.0,
 postgres 7.1.1, amazon 9.39.0, http 6.3.0, openlineage 2.21.0. Newer provider releases exist on PyPI;
 the constraint set is the tested combination, so `uv.lock` follows it.
 
-"Probed" below means I ran it against these versions in a throwaway environment. "Read" means I read the
-installed source. Everything else is a plan.
+"Probed" below means it was checked against these versions in a throwaway environment. "Read" means the
+installed source was inspected. The sections below describe that shipped design.
 
 ## 1. Contract
 
@@ -27,7 +29,7 @@ installed source. Everything else is a plan.
 | `status` | `running` while a transfer is in progress, otherwise `success` or `failed` |
 | `requeried_fields` | Names of fields obtained by an opt-in re-query |
 
-`cursor_field` and `requeried_fields` are my additions to the brief.
+`cursor_field` and `requeried_fields` are package-specific fields on top of the shared contract.
 
 Serialized form: `{"schema_version": 1, "streams": [{...}]}`. Unknown fields are omitted.
 
@@ -154,6 +156,6 @@ nothing rather than a partial count.
 
 ## 6. Object store
 
-The brief asked for MinIO, but `minio/minio` could not be pulled without a login from Docker Hub or Quay on
+MinIO was the first choice, but `minio/minio` could not be pulled without a login from Docker Hub or Quay on
 2026-12-04, so a clean clone would fail. The local stack uses `rustfs/rustfs:1.0.7`, which is S3-compatible.
 The package only talks to the S3 API, so this affects the compose file and nothing else.

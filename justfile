@@ -51,12 +51,19 @@ e2e: up
 
 # Fill the source database
 seed rows="10000":
-    uv run python scripts/seed.py {{rows}}
+    uv run python scripts/seed.py {{ rows }}
 
 # Start Airflow locally (scheduler, API server, Dag processor)
 airflow: up
     uv run airflow standalone
 
+# Seed demo data and start Airflow (Browse → Ingestion at http://localhost:27080)
+demo rows="10000": up
+    uv run python scripts/seed.py {{ rows }}
+    @echo "Open http://localhost:$AIRFLOW__API__PORT as admin; password is in .airflow/simple_auth_manager_passwords.json.generated"
+    @echo "Then Browse → Ingestion. Trigger a Dag after the scheduler picks it up."
+    uv run airflow standalone
+
 # Overhead benchmark: stock vs wrapped operators, stats off and on. Quiet the machine first.
 bench *args: up
-    uv run python scripts/bench.py run {{args}}
+    uv run python scripts/bench.py run {{ args }}

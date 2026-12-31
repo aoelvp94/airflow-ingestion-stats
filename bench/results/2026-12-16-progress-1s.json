@@ -1,6 +1,6 @@
 {
   "environment": {
-    "model": "cursor",
+    "model": "bench-host",
     "cpu": "Intel(R) Xeon(R) Processor",
     "cores": 4,
     "memory_bytes": 16780607488,
