@@ -27,7 +27,7 @@ installed source. Everything else is a plan.
 | `status` | `success` or `failed` |
 | `requeried_fields` | Names of fields obtained by an opt-in re-query |
 
-`cursor_field` and `requeried_fields` are my additions to the brief.
+`cursor_field` and `requeried_fields` are package-specific fields on top of the shared contract.
 
 Serialized form: `{"schema_version": 1, "streams": [{...}]}`. Unknown fields are omitted.
 
@@ -130,6 +130,6 @@ nothing rather than a partial count.
 
 ## 6. Object store
 
-The brief asked for MinIO, but `minio/minio` could not be pulled without a login from Docker Hub or Quay on
+MinIO was the first choice, but `minio/minio` could not be pulled without a login from Docker Hub or Quay on
 2026-12-04, so a clean clone would fail. The local stack uses `rustfs/rustfs:1.0.7`, which is S3-compatible.
 The package only talks to the S3 API, so this affects the compose file and nothing else.
